@@ -1,0 +1,19 @@
+node_modules/
+dist/
+out/
+*.tsbuildinfo
+
+# Datasets and generated arrays (fetched by amd_upload/get_data_amd.ps1)
+public/data/
+public/fimi/
+scripts/create_data.exe
+*.obj
+
+# Experiment logs (send the folder back directly)
+amd_logs/
+*.log
+
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
