@@ -8,6 +8,8 @@ import { runTPCHQ12Test } from './applications/tpch_q12/tpch_q12';
 import { runEclatV2Test, runEclatInPlaceTest } from './applications/eclat/eclat';
 import { runJaccardGenomeTest } from './applications/jaccard_genome/jaccard_genome';
 import { runGatherBenchTest } from './applications/gather_bench/gather_bench'; // rebuttal experiment
+import { measureDpiSubgroupSize } from './sg_probe';
+import { setDpiSubgroupSize } from './utils';
 
 (async () => {
     if (navigator.gpu === undefined) {
@@ -51,6 +53,13 @@ import { runGatherBenchTest } from './applications/gather_bench/gather_bench'; /
     console.log("maxBufferSize =", adapter.limits.maxBufferSize);
     console.log("maxStorageBufferBindingSize =", adapter.limits.maxStorageBufferBindingSize);
     console.log("subgroups =", supportsSubgroups ? "supported" : "NOT supported");
+    console.log("subgroupMinSize =", adapterInfo?.subgroupMinSize, "subgroupMaxSize =", adapterInfo?.subgroupMaxSize);
+    // The DPI dispatch depends on the subgroup size the driver picks, which the adapter does not report.
+    if (supportsSubgroups) {
+        const dpiSize = await measureDpiSubgroupSize(device);
+        setDpiSubgroupSize(dpiSize);
+        console.log("dpiSubgroupSize =", dpiSize, "(measured)");
+    }
 
     // ?app=eclat runs the ECLAT benchmark instead of the default experiment below.
     const urlParams = new URLSearchParams(window.location.search);
@@ -68,6 +77,11 @@ import { runGatherBenchTest } from './applications/gather_bench/gather_bench'; /
     // ?app=fusion[&ops=0,2&range=e2&sizes=1,...,128&w=10&n=100]: 4-step vs 2-step pipeline.
     if (urlParams.get('app') === 'fusion') {
         await runFusionBenchmark(device);
+        console.log('[bench-done]');
+        return;
+    }
+    // ?app=sgprobe stops after the subgroup measurement above.
+    if (urlParams.get('app') === 'sgprobe') {
         console.log('[bench-done]');
         return;
     }

@@ -7,7 +7,7 @@
  */
 
 import TimestampQueryManager from '../../TimestampQueryManager';
-import { setOpMode } from '../../utils';
+import { setOpMode, dpiSubgroupSize } from '../../utils';
 import batchedDpiShader from '../../balanced_path/common/balanced_path_batched.wgsl';
 import lookbackShaderBase from './set_availability_decoupled_lookback_batched_perpair_opmode.wgsl';
 
@@ -184,7 +184,7 @@ export class BatchedJaccardCounter {
         });
 
         // Dispatch sizes
-        const subgroupSize = (device.adapterInfo as any)?.subgroupSize || 32;
+        const subgroupSize = dpiSubgroupSize(device);
         const subgroupsPerWg = DPI_WG_SIZE / subgroupSize;
         const dpiBlocks = Math.ceil(totalWg / subgroupsPerWg);
         const dpiDispatchX = Math.min(dpiBlocks, MAXWORKGROUP);
@@ -435,7 +435,7 @@ export class BatchedJaccardCounter {
         const interBindGroup = lookbackBindGroup(bufStateInter, bufCountsInter);
         const unionBindGroup = lookbackBindGroup(bufStateUnion, bufCountsUnion);
 
-        const subgroupSize = (device.adapterInfo as any)?.subgroupSize || 32;
+        const subgroupSize = dpiSubgroupSize(device);
         const dpiBlocks = Math.ceil(totalWg / (DPI_WG_SIZE / subgroupSize));
         const dpiX = Math.min(dpiBlocks, MAXWORKGROUP);
         const dpiY = Math.ceil(dpiBlocks / MAXWORKGROUP);

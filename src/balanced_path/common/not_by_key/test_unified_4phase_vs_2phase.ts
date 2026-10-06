@@ -22,7 +22,7 @@
 
 import TimestampQueryManager from '../../../TimestampQueryManager';
 import * as utils from '../../../utils';
-import { setOpMode } from '../../../utils';
+import { setOpMode, dpiSubgroupSize } from '../../../utils';
 import computeDiagonalsShader from '../balanced_path_biased.wgsl';
 import countShaderBase from '../set_availability_count.wgsl';
 import writeShaderBase from './set_availability_write.wgsl';
@@ -214,7 +214,7 @@ class FourPhasePipelineTester {
         const dispatchX = Math.min(numWg, MAXWORKGROUP);
         const dispatchY = Math.ceil(numWg / MAXWORKGROUP);
 
-        const subgroupSize = (device.adapterInfo as any)?.subgroupSize || 32;
+        const subgroupSize = dpiSubgroupSize(device);
         const subgroupsPerWg = DPI_WG_SIZE / subgroupSize;
         const dpiBlocks = Math.ceil(numWg / subgroupsPerWg);
         const dpiDispatchX = Math.min(dpiBlocks, MAXWORKGROUP);

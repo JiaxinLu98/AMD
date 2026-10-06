@@ -14,6 +14,7 @@
  */
 
 import batchedDpiShader from './balanced_path_batched_pairinfo.wgsl';
+import { dpiSubgroupSize } from '../../utils';
 import lookbackShader from './set_availability_decoupled_lookback_batched_fulloutput_pairinfo.wgsl';
 
 const MAXWORKGROUP = 65535;
@@ -229,7 +230,7 @@ export class InPlaceFullOutputCounter {
         encoder.clearBuffer(bufState, 0, layout.stateBytes);
         encoder.clearBuffer(bufCounts, 0, layout.countsBytes);
 
-        const subgroupSize = (device.adapterInfo as any)?.subgroupSize || 32;
+        const subgroupSize = dpiSubgroupSize(device);
         const subgroupsPerWg = DPI_WG_SIZE / subgroupSize;
         const outputBuffers: GPUBuffer[] = [];
 

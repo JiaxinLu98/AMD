@@ -4,6 +4,8 @@
 
 AMD 这台只跑浏览器（Chrome 在 Windows 上走 D3D12），不需要编译任何原生程序。
 
+**2026-10-05 的测量结果见 [`results_rx9070.md`](results_rx9070.md)。**
+
 ## 0. 准备
 
 ```powershell

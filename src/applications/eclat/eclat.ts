@@ -511,6 +511,8 @@ export async function runEclatInPlaceTest(device: GPUDevice, params: URLSearchPa
                         handles: mean(t => t.handlesMs ?? 0), results: mean(t => t.resultsMs ?? 0),
                     },
                     e2eRuns: timings.map(t => t.endToEndMs),
+                    kernelRuns: timings.map(t => t.totalGpuKernelMs),
+                    dpiRuns: timings.map(t => t.totalDpiMs), lookbackRuns: timings.map(t => t.totalLookbackMs),
                 })}`);
             }
         } catch (error) {
