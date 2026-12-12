@@ -1,75 +1,113 @@
-# AMD (RX 9070 XT) 上要跑的实验
+# AMD（RX 9070 XT）：新 kernel 重测，加 HIP 原生基线（2026-12-12）
 
-论文里 AMD 平台的所有数字都要重测。现在图里的 AMD 数据来自更早的代码（旧的候选配对方式）和更早的测法，和其他四个平台对不齐，`applications.tex` 里还挂着一条 TODO。
+这次一共三件事：
 
-AMD 这台只跑浏览器（Chrome 在 Windows 上走 D3D12），不需要编译任何原生程序。
+| 论文位置 | 内容 | 命令 | 时间 |
+|---|---|---|---|
+| Fig 5(b) | Chrome 交集微基准，1M–128M，e6 | `amd_upload\run_bench_amd.ps1 micro` | 约 10 分钟 |
+| 新增：原生基线 | 同一算法的 HIP 版，1M–128M，e6 | `hip_port\build_hip_win.ps1`，再 `hip_port\run_hip_amd.ps1` | 安装 SDK 另算，跑约 10 分钟 |
+| Fig 7 | Chrome ECLAT：chess、kosarak、webdocs | `amd_upload\run_bench_amd.ps1 eclat` | 约 10 分钟 |
 
-**2026-10-05 的测量结果见 [`results_rx9070.md`](results_rx9070.md)。**
+请按上面的顺序跑。HIP 跑完会把同一天的 Chrome 微基准结果放在旁边一起打印。
 
-## 0. 准备
+**如果你已经用 12-10 的包跑过，那批结果作废，请用这次的代码重跑。** 12-10 的包漏掉了十月在这个仓库里做的 subgroup 修复：RX 9070 XT 上 DPI kernel 的 subgroup 是 64 lane，旧代码按 32 算，会漏掉一半的对角线，结果不对。这次已经修好。
+
+## 为什么要加 HIP 版
+
+审稿人要我们在非 NVIDIA 平台上也比一个原生实现。在 NVIDIA 上，我们拿 Chrome 跑的 WebGPU 版和同一算法的 CUDA 版比。`hip_port\` 是这个 CUDA 版逐行翻成的 HIP：
+
+- 两个 kernel 和 Chrome 里跑的 WGSL 一样：DPI 每个 wavefront 算一条对角线，Lookback 每个 block 512 个线程 × 每个线程 15 个元素。
+- 和 CUDA 版的区别只有三处：HIP 的运行时调用，wavefront 操作用 HIP 的写法（`hip_port\wave_ops.h`），wavefront 宽度做成模板参数（RDNA 是 32，CDNA 是 64）。
+- 测法和 Chrome 完全一样：每个尺寸先做 1000 ms 无关的 GPU 负载预热，再 10 次预热运行，再 100 次计时运行，一共 3 个进程。
+  - 时间来自 hipEvent，只算两个 kernel 的 GPU 时间，和 Chrome 的 timestamp query 是同一口径。
+  - 每个尺寸都和 CPU 结果逐个元素比对。
+- 我在 RTX 3060 上把它当 CUDA 编译检查过（`hip_port\cuda_shim\`）：1M–128M 全部 PASS，时间和我们的 CUDA 版一样。
+  - 在 AMD 上还没编译过，这台机器是第一次。
+
+## 0. 更新代码（约 5 分钟）
+
+在十月那个目录里拉新代码。数据在 `public\data` 和 `public\fimi`，不受 git 管，会原样留着。
 
 ```powershell
-git clone <repo>
-cd webgpu_library
+cd <十月那个 webgpu_library 目录>
+git pull
 npm install
-powershell -ExecutionPolicy Bypass -File amd_upload\get_data_amd.ps1
+powershell -ExecutionPolicy Bypass -File amd_upload\get_data_amd.ps1 -Ranges e6
 ```
 
-`get_data_amd.ps1` 做三件事：
-
-- 下载 ECLAT 的三个数据集到 `public/fimi/`（chess、kosarak 小，webdocs 压缩包约 300 MB，解开约 1.5 GB）。
-- 把它们转成浏览器直接读的二进制 tidset（`scripts/convert_fimi_to_tidsets.js`，webdocs 要几分钟）。
-- 生成微基准和融合实验用的排序数组到 `public/data/`（e6 给微基准，e2 给融合，合计约 4 GB，几分钟）。
-  这一步会用 MSVC 编译 `scripts/create_data.cpp`，和其他平台用的是同一个程序、同一个随机种子，所以生成的文件和 RTX 3060 上用的**逐字节相同**。机器上没有 Visual Studio Build Tools 时会退回到 Node 生成器，分布一样但不是同一份数据，请告诉我一声。
-
-只想先跑微基准的话：`-Ranges e6`，约 2 GB。已经存在的文件会跳过。
+- `get_data_amd.ps1` 会跳过已经有的文件，只补缺的，最后打印 `data ready`。
+- 如果是新 clone 的目录：`get_data_amd.ps1` 会把数据全部下载和生成一遍，或者用 `amd_upload\link_data_amd.ps1 <十月那个目录>` 把旧数据链接过来。
 
 需要 Node 和 Chrome。Chrome 不在默认路径时，设环境变量 `CHROME` 指向 `chrome.exe`。
 
-## 1. 微基准：交集 1M–128M（必做）
+## 1. Chrome 微基准
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File amd_upload\run_bench_amd.ps1 micro
 ```
 
-- **测的是什么：** 和 A100、RTX 3060、M5 Pro 完全相同的协议。每个尺寸先跑 1000 ms 无关的 GPU 负载预热，再 10 次预热加 100 次计时，一共 3 个进程。时间来自 timestamp query，只算 GPU 时间。
-- **为什么要跑：** 跨平台图（Figure 5）里 AMD 那条线是旧设定下的数字，其他平台都按这个协议重测过了。
-- **结果在哪：** `amd_logs\rx9070_chrome_micro_r{1,2,3}_<日期>.log`，每个尺寸一行 `[micro-result]` JSON，里面有每一次运行的时间。
+- 3 个进程，每个进程跑 1M–128M。结果在 `amd_logs\rx9070_chrome_micro_r{1,2,3}_<日期>.log`。
+- 每个进程跑完，脚本会打印结果行数、`Lookback tile 512x15` 和 `dpiSubgroupSize = 64 (measured)`。
 
-## 2. ECLAT：三个数据集（必做）
+## 2. HIP 原生基线
+
+### 2a. 安装 AMD HIP SDK for Windows（只需一次）
+
+- 从 AMD 官网下载 **HIP SDK for Windows 7.1 或更新的版本**（7.x 支持 RX 9070 XT，即 gfx1201），按默认选项安装。
+- 装完**重新打开** PowerShell，让新的环境变量 `HIP_PATH` 生效。
+- 编译还要用到 Visual Studio 的 C++ 运行库。如果编译时报找不到 `link.exe` 或 C 运行库，请装 Visual Studio 2022（或 Build Tools）的“使用 C++ 的桌面开发”。脚本会自动在 VS 的环境里重试。
+
+### 2b. 编译和检查
+
+```powershell
+powershell -ExecutionPolicy Bypass -File hip_port\build_hip_win.ps1
+```
+
+- 编出来的程序在 `hip_port\bin\set_intersection_hip.exe`。
+- 脚本最后用 1M 随机数据跑一次完整比对，应该看到：
+  - `[device] {... "arch":"gfx1201","warpSize":32 ...}`
+  - 两行 `[kernel]`，lookback 那行是 `"maxThreadsPerBlock":512`
+  - `PASSED` 和 `build and 1M check OK`
+
+### 2c. 先试跑，再正式跑
+
+```powershell
+powershell -ExecutionPolicy Bypass -File hip_port\run_hip_amd.ps1 -Smoke
+powershell -ExecutionPolicy Bypass -File hip_port\run_hip_amd.ps1
+```
+
+- `-Smoke` 只跑 1M 和 16M，几秒钟，用来确认程序和数据都没问题。两行都应该是 `PASS`。
+- 正式跑是 3 个进程 × 8 个尺寸，每个尺寸单独一个进程。结果在 `amd_logs\rx9070_hip_micro_r{1,2,3}_<日期>.log`。
+- 每个尺寸跑完打印一行 `PASS` 和 kernel 时间的中位数。最后打印一张汇总表，如果当天跑过 Chrome 微基准，还会打印 Chrome/HIP 的比值。
+
+## 3. Chrome ECLAT
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File amd_upload\run_bench_amd.ps1 eclat
 ```
 
-- **参数：** 和其他平台一致，3 次预热加 10 次计时，每块最多 512 MB 输入。
-- **为什么要跑：** 现在论文里的 AMD ECLAT 数字来自旧的候选配对方式（不是教科书配对），交集次数多 3.5–3.9×，和其他平台不可比。
-- **结果在哪：** `amd_logs\rx9070_chrome_eclat_<日期>.log`。
-- webdocs 比较慢，三个数据集一起跑大约几十分钟。中途卡住或报错请把日志发我。
+- 3 次预热加 10 次计时，每块最多 512 MB 输入，和其他平台一致。
+- 结果在 `amd_logs\rx9070_chrome_eclat_<日期>.log`。每个数据集一行 `[eclat-result]`，`"match":true` 表示结果和 CPU 一致。
 
-## 3. 融合实验：4-step 对 2-step（必做）
+## 4. 请顺手确认
 
-```powershell
-powershell -ExecutionPolicy Bypass -File amd_upload\run_bench_amd.ps1 fusion
-powershell -ExecutionPolicy Bypass -File amd_upload\run_bench_amd.ps1 fusion-e6
-```
+- Chrome 日志开头：
+  - `[adapter] {... "vendor":"amd" ...}` 和 `subgroups = supported`
+  - `dpiSubgroupSize = 64 (measured)`（十月测到的是 64）
+  - 微基准是 `Lookback tile 512x15`，ECLAT 是 `[eclat] in-place kernel tile 512x15`
+- HIP 日志：每个尺寸都是 `"check":"PASS"`，`"tile":"512x15"`，`"wave":32`。
 
-- **为什么要跑：** 融合的加速比现在只有 RTX 3060 和 M5 Pro 两个平台，conclusion 的 Limitations 里明写着这是一处不足。AMD 跑完就是三个平台。
-- **两个范围都要：** 融合表用 e2，正文另有一句讲 e6 的交集加速比。
-- **结果在哪：** `amd_logs\rx9070_chrome_fusion_r*_<日期>.log` 和 `rx9070_chrome_fusion_e6_r*_<日期>.log`，每个尺寸一行 `[fusion-result]` JSON。
+和上面不一样的地方也请照常跑完，并告诉我一声。
 
-## 4. 顺手记一下平台信息
+运行期间请不要用这台机器做别的事情，也不要开着其他用 GPU 的程序。
 
-每个日志开头 Chrome 会打印这三行，不用额外操作，但请确认它们在日志里：
+## 5. 可能出问题的地方
 
-```
-maxBufferSize = ...
-maxStorageBufferBindingSize = ...
-subgroups = supported / NOT supported
-```
+1. **HIP SDK 装不上，或者编译不过：** 把 `build_hip_win.ps1` 的全部输出发我。
+   - 也可以改走 Linux（ROCm 6.4.1 以上支持这张卡）：`bash hip_port/build_hip_linux.sh`，然后 `bash hip_port/run_hip_linux.sh`，日志名一样。
+2. **某个尺寸卡住，或者报 `HIP error`、屏幕闪一下（驱动重置）：** Lookback 要等前面的 block，理论上可能卡住。出现这种情况请停下来，把 `amd_logs\` 发我，先不要继续跑。
+3. **某个尺寸是 `FAIL`：** 照常跑完，把日志发我。
 
-另外在 `chrome://gpu` 里截一下 **驱动版本** 和适配器名字发我。论文平台表里 AMD 这行现在写的是 RX 9070 XT / D3D12 / 16 GB / 64 CUs，要和实际对上。
+## 6. 回传
 
-## 5. 回传
-
-把整个 `amd_logs\` 目录发回来就行，我来归档到 `paper_v3/figures/{micro,fusion,eclat}_raw_logs/` 并重算图表。日志里每一行 JSON 都包含每一次运行的原始时间，所以波动（中位数和 25–75 分位）可以直接算出来，不用额外记录。
+把整个 `amd_logs\` 目录压缩发回即可。每一行 JSON 都包含每一次运行的原始时间，波动可以直接从日志算出来。

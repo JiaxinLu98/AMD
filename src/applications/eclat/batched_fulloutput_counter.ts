@@ -9,8 +9,8 @@
 
 import TimestampQueryManager from '../../TimestampQueryManager';
 import batchedDpiShader from '../../balanced_path/common/balanced_path_batched.wgsl';
-import { dpiSubgroupSize } from '../../utils';
 import batchedFullOutputShader from './set_availability_decoupled_lookback_batched_fulloutput.wgsl';
+import { dpiSubgroupSize } from '../../utils';
 
 const MAXWORKGROUP = 65535;
 const DPI_WG_SIZE = 256;

@@ -1,0 +1,4 @@
+# Shell scripts must keep LF endings, also when this folder is used from WSL or Linux.
+*.sh text eol=lf
+*.bin binary
+*.dat binary

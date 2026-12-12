@@ -12,7 +12,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $fimi = Join-Path $root 'public\fimi'
-$base = 'http://fimi.uantwerpen.be/data'
+$base = 'https://fimi.uantwerpen.be/data'  # the server answers 404 over http
 
 if (-not $SkipFimi) {
     New-Item -ItemType Directory -Force -Path $fimi | Out-Null

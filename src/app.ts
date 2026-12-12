@@ -10,6 +10,15 @@ import { runJaccardGenomeTest } from './applications/jaccard_genome/jaccard_geno
 import { runGatherBenchTest } from './applications/gather_bench/gather_bench'; // rebuttal experiment
 import { measureDpiSubgroupSize } from './sg_probe';
 import { setDpiSubgroupSize } from './utils';
+import { runTileAblationBenchmark } from './balanced_path/common/not_by_key/tile_ablation_bench'; // revision A4
+import { runTwoPhaseValidation } from './balanced_path/common/not_by_key/two_phase_validate'; // 512 x 15 tile check
+// (not in this package) import { runReachingDefinitionsV0Test } from '../p3hpc/reaching_definitions/test_reaching_definitions'; // P3HPC
+// (not in this package) import { runReachingDefinitionsRealTest } from '../p3hpc/reaching_definitions/test_reaching_definitions_real'; // P3HPC
+// (not in this package) import { runReachingDefinitionsBatchedTest } from '../p3hpc/reaching_definitions/test_reaching_definitions_batched'; // P3HPC v1
+// (not in this package) import { runRDBenchmark } from '../p3hpc/reaching_definitions/test_rd_benchmark'; // P3HPC benchmark + logging (v1/v2a/v2b)
+// (not in this package) import { runRDV2Test } from '../p3hpc/reaching_definitions/test_rd_v2'; // P3HPC v2a/v2b validation
+// (not in this package) import { runRDBitvectorTest } from '../p3hpc/reaching_definitions/test_rd_bitvector'; // P3HPC bitvector baseline validation
+// (not in this package) import { runRDUniverseSweep } from '../p3hpc/reaching_definitions/test_rd_universe_sweep'; // P3HPC universe crossover sweep
 
 (async () => {
     if (navigator.gpu === undefined) {
@@ -32,20 +41,27 @@ import { setDpiSubgroupSize } from './utils';
         architecture: adapterInfo?.architecture,
         device: adapterInfo?.device,
         description: adapterInfo?.description,
+        subgroupMinSize: adapterInfo?.subgroupMinSize,
+        subgroupMaxSize: adapterInfo?.subgroupMaxSize,
     }));
 	const supportsTimestampQueries = adapter?.features.has('timestamp-query');
     const supportsSubgroups = adapter?.features.has('subgroups' as GPUFeatureName);
     const requiredFeatures: GPUFeatureName[] = [];
     if (supportsTimestampQueries) requiredFeatures.push('timestamp-query');
     if (supportsSubgroups) requiredFeatures.push('subgroups' as GPUFeatureName);
+    // The 2-step Lookback kernel uses 512 invocations per workgroup and about 31 KB of workgroup
+    // memory where the adapter allows it (selectLookbackTile), above the defaults of 256 and 16 KB.
+    const requiredLimits: Record<string, number> = {
+        maxStorageBuffersPerShaderStage: adapter.limits.maxStorageBuffersPerShaderStage,
+        maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
+        maxComputeWorkgroupStorageSize: adapter.limits.maxComputeWorkgroupStorageSize,
+        maxBufferSize: adapter.limits.maxBufferSize,
+        maxComputeWorkgroupsPerDimension: adapter.limits.maxComputeWorkgroupsPerDimension,
+        maxComputeInvocationsPerWorkgroup: adapter.limits.maxComputeInvocationsPerWorkgroup,
+        maxComputeWorkgroupSizeX: adapter.limits.maxComputeWorkgroupSizeX,
+    };
     let gpuDeviceDesc = {
-        requiredLimits: {
-            maxStorageBuffersPerShaderStage: adapter.limits.maxStorageBuffersPerShaderStage,
-            maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
-            maxComputeWorkgroupStorageSize: adapter.limits.maxComputeWorkgroupStorageSize,
-            maxBufferSize: adapter.limits.maxBufferSize,
-            maxComputeWorkgroupsPerDimension: adapter.limits.maxComputeWorkgroupsPerDimension,
-        },
+        requiredLimits,
         requiredFeatures,
     };
     let device = await adapter.requestDevice(gpuDeviceDesc);
@@ -71,6 +87,19 @@ import { setDpiSubgroupSize } from './utils';
     // Each prints [bench-done] so a headless runner can exit.
     if (urlParams.get('app') === 'micro') {
         await run2PhaseOnlyTest(device, 0, urlParams.get('sizes')?.split(','));
+        console.log('[bench-done]');
+        return;
+    }
+    // ?app=two_step_validate[&sizes=1,16,64][&big=128][&tile=256][&scanfallback=1]: full-output check of the
+    // 2-step pipeline for all 4 operations (two_phase_validate.ts).
+    if (urlParams.get('app') === 'two_step_validate') {
+        await runTwoPhaseValidation(device, urlParams);
+        console.log('[bench-done]');
+        return;
+    }
+    // ?app=tile_ablation&sizes=128&ph=1000[&w=10&n=100]: Chrome side of the tile ablation (tile_ablation_bench.ts).
+    if (urlParams.get('app') === 'tile_ablation') {
+        await runTileAblationBenchmark(device, urlParams);
         console.log('[bench-done]');
         return;
     }
@@ -104,6 +133,7 @@ import { setDpiSubgroupSize } from './utils';
     // await runReachingDefinitionsBatchedTest(device);  // v1-gterm + v1 correctness, all datasets (needs dev server)
     // await runRDV2Test(device);  // v2a/v2b correctness, all datasets (needs dev server)
     // await runRDBitvectorTest(device);  // bitvector gterm + plain correctness (needs dev server)
+    console.log('no ?app= given: use ?app=micro, ?app=fusion or ?app=eclat');
     // await runRDUniverseSweep(device);  // universe crossover sweep (?ds=sqlite3&groups=1,8,64,512,0&n=10&w=2)
     return;
 
@@ -155,6 +185,6 @@ import { setDpiSubgroupSize } from './utils';
     // =================================
     // JACCARD GENOME (Application)
     // =================================
-    console.log('Choose a benchmark with ?app=micro, ?app=fusion or ?app=eclat (see amd_upload/README_amd.md).');
+    await runJaccardGenomeTest(device);
 })();
 

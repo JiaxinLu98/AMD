@@ -14,8 +14,10 @@
  */
 
 import batchedDpiShader from './balanced_path_batched_pairinfo.wgsl';
-import { dpiSubgroupSize } from '../../utils';
 import lookbackShader from './set_availability_decoupled_lookback_batched_fulloutput_pairinfo.wgsl';
+import lookbackShader256x12 from './set_availability_decoupled_lookback_batched_fulloutput_pairinfo_256x12.wgsl';
+import { LookbackTile, LOOKBACK_VT, setDpiNv, tileKernelCode } from '../../balanced_path/common/not_by_key/two_phase_pipeline';
+import { dpiSubgroupSize } from '../../utils';
 
 const MAXWORKGROUP = 65535;
 const DPI_WG_SIZE = 256;
@@ -133,8 +135,13 @@ export class InPlaceFullOutputCounter {
     private readonly timestampResolve: GPUBuffer | null = null;
     private readonly timestampRead: GPUBuffer | null = null;
 
-    constructor(device: GPUDevice) {
+    /**
+     * tile: the Lookback kernel's tile (selectLookbackTile); workgroups of a pair = ceil((|A| + |B|) / tile.nv).
+     * LEGACY_TILE (256 x 12) runs the kernel before the 512 x 15 tile, for comparison runs.
+     */
+    constructor(device: GPUDevice, tile: LookbackTile) {
         this.device = device;
+        const lookbackCode = tile.vt === LOOKBACK_VT ? tileKernelCode(lookbackShader, tile, 0) : lookbackShader256x12;
 
         const entry = (binding: number, type: GPUBufferBindingType): GPUBindGroupLayoutEntry =>
             ({ binding, visibility: GPUShaderStage.COMPUTE, buffer: { type } });
@@ -153,7 +160,10 @@ export class InPlaceFullOutputCounter {
         this.dpiPipeline = device.createComputePipeline({
             label: 'InPlace DPI pipeline',
             layout: device.createPipelineLayout({ bindGroupLayouts: [this.dpiBindGroupLayout] }),
-            compute: { module: device.createShaderModule({ code: batchedDpiShader }), entryPoint: 'compute_diagonals_batched' }
+            compute: {
+                module: device.createShaderModule({ label: 'InPlace DPI', code: setDpiNv(batchedDpiShader, tile) }),
+                entryPoint: 'compute_diagonals_batched'
+            }
         });
 
         this.lookbackBindGroupLayout = device.createBindGroupLayout({
@@ -173,7 +183,10 @@ export class InPlaceFullOutputCounter {
         this.lookbackPipeline = device.createComputePipeline({
             label: 'InPlace Lookback pipeline',
             layout: device.createPipelineLayout({ bindGroupLayouts: [this.lookbackBindGroupLayout] }),
-            compute: { module: device.createShaderModule({ code: lookbackShader }), entryPoint: 'decoupled_lookback_batched_kernel' }
+            compute: {
+                module: device.createShaderModule({ label: 'InPlace Lookback', code: lookbackCode }),
+                entryPoint: 'decoupled_lookback_batched_kernel'
+            }
         });
 
         this.pairInfo = new PooledBuffer(device, 'InPlace pairInfo', GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);

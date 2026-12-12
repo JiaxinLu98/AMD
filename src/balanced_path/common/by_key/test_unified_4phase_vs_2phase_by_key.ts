@@ -26,7 +26,7 @@ import TimestampQueryManager from '../../../TimestampQueryManager';
 import * as utils from '../../../utils';
 import { setOpMode, dpiSubgroupSize } from '../../../utils';
 import computeDiagonalsShader from '../balanced_path_biased.wgsl';
-import countShaderBase from '../set_availability_count.wgsl';
+import countShaderBase from '../set_availability_count_256x12.wgsl';  // matches the 256 x 12 by-key Write kernel
 import writeByKeyShaderBase from './set_availability_write_by_key.wgsl';
 import lookbackByKeyShaderBase from './set_availability_decoupled_lookback_by_key.wgsl';
 import { ExclusiveScanPipeline } from '../prefix_sum/exclusive_scan';

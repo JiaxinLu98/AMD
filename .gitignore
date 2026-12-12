@@ -7,6 +7,7 @@ out/
 public/data/
 public/fimi/
 scripts/create_data.exe
+hip_port/bin/
 *.obj
 
 # Experiment logs (send the folder back directly)
