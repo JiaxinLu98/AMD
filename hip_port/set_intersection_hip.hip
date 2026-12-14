@@ -19,6 +19,7 @@
 //   --preheat-ms of unrelated GPU work (the workload of src/gpu_preheat.wgsl), then
 //   --warmup runs, then --iters timed runs. The lookback state and the count are zeroed
 //   before every run. GPU kernel time per run = DPI + Lookback, each between two hipEvents.
+//   span_ms is the time from the first to the last of these events (it includes the gap between the kernels).
 // Every timed run is printed in a [micro-result] JSON line.
 //
 // Build (Windows, AMD HIP SDK):  powershell -ExecutionPolicy Bypass -File hip_port\build_hip_win.ps1
@@ -624,7 +625,7 @@ static int gpu_preheat(double duration_ms) {
 // ============================================================================
 // Benchmark of the 2-step pipeline
 // ============================================================================
-struct Runs { std::vector<double> dpi, lookback, kernel; };
+struct Runs { std::vector<double> dpi, lookback, kernel, span; };
 
 static void print_attributes(const char* name, const void* kernel) {
     hipFuncAttributes attr;
@@ -691,12 +692,16 @@ static Runs run_pipeline(const uint32_t* d_A, uint32_t a_len, const uint32_t* d_
 
         HIP_CHECK(hipEventSynchronize(ev_lb_stop));
 
-        float dpi_ms, lb_ms;
+        // span: from the event before DPI to the event after Lookback. On the RX 9070 XT under Windows
+        // the two per-kernel intervals can lose the DPI time below 16M (even come out negative).
+        float dpi_ms, lb_ms, span_ms;
         HIP_CHECK(hipEventElapsedTime(&dpi_ms, ev_dpi_start, ev_dpi_stop));
         HIP_CHECK(hipEventElapsedTime(&lb_ms, ev_lb_start, ev_lb_stop));
+        HIP_CHECK(hipEventElapsedTime(&span_ms, ev_dpi_start, ev_lb_stop));
         runs.dpi.push_back(dpi_ms);
         runs.lookback.push_back(lb_ms);
         runs.kernel.push_back((double)dpi_ms + lb_ms);
+        runs.span.push_back(span_ms);
     }
 
     uint32_t gpu_total_count = 0;
@@ -839,11 +844,13 @@ int main(int argc, char** argv) {
     print_summary("DPI kernel", runs.dpi);
     print_summary("Lookback kernel", runs.lookback);
     print_summary("Kernel total", runs.kernel);
+    print_summary("Kernel span", runs.span);
     printf("[micro-result] {\"impl\":\"%s\",\"op\":\"intersection\",\"dataset\":\"%s\",\"tile\":\"%dx%u\",\"wave\":%d,"
            "\"preheat_ms\":%.0f,\"warmup\":%d,\"runs\":%zu,\"count\":%u,\"check\":\"%s\",\"dpi_ms\":%s,\"lookback_ms\":%s,"
-           "\"kernel_ms\":%s}\n",
+           "\"kernel_ms\":%s,\"span_ms\":%s}\n",
            impl, dataset.c_str(), cfg.nt, VT, ws, cfg.preheat_ms, cfg.warmup, runs.kernel.size(), count, check,
-           json_array(runs.dpi).c_str(), json_array(runs.lookback).c_str(), json_array(runs.kernel).c_str());
+           json_array(runs.dpi).c_str(), json_array(runs.lookback).c_str(), json_array(runs.kernel).c_str(),
+           json_array(runs.span).c_str());
 
     HIP_CHECK(hipFree(d_A));
     HIP_CHECK(hipFree(d_B));

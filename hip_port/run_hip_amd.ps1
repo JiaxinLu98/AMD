@@ -37,19 +37,24 @@ function Get-Median([double[]]$v) {
     return ($s[$k / 2 - 1] + $s[$k / 2]) / 2
 }
 
-# [micro-result] lines of a set of logs: dataset -> all kernel_ms values, and the checks seen
+# [micro-result] lines of a set of logs: dataset -> all kernel_ms values, all span_ms values (HIP only), and the checks seen
 function Read-MicroResults([string[]]$files) {
-    $runs = @{}; $checks = @{}
+    $runs = @{}; $spans = @{}; $checks = @{}
     foreach ($f in $files) {
         foreach ($line in (Get-Content $f)) {
             if ($line -notmatch '\[micro-result\] (\{.*\})') { continue }
             $j = $Matches[1] | ConvertFrom-Json
-            if (-not $runs.ContainsKey($j.dataset)) { $runs[$j.dataset] = New-Object System.Collections.ArrayList; $checks[$j.dataset] = @() }
+            if (-not $runs.ContainsKey($j.dataset)) {
+                $runs[$j.dataset] = New-Object System.Collections.ArrayList
+                $spans[$j.dataset] = New-Object System.Collections.ArrayList
+                $checks[$j.dataset] = @()
+            }
             [void]$runs[$j.dataset].AddRange([double[]]$j.kernel_ms)
+            if ($j.span_ms) { [void]$spans[$j.dataset].AddRange([double[]]$j.span_ms) }
             $checks[$j.dataset] += $j.check
         }
     }
-    return @{ runs = $runs; checks = $checks }
+    return @{ runs = $runs; spans = $spans; checks = $checks }
 }
 
 $gpu = Get-CimInstance Win32_VideoController | Where-Object { $_.Name -match 'AMD|Radeon' } | Select-Object -First 1
@@ -73,7 +78,8 @@ foreach ($r in 1..$Runs) {
         $line = Get-Content $log | Where-Object { $_ -match "\[micro-result\] (\{.*`"dataset`":`"${n}e6`".*\})" } | Select-Object -Last 1
         if ($line -and $line -match '\[micro-result\] (\{.*\})') {
             $j = $Matches[1] | ConvertFrom-Json
-            Write-Output ('    {0,4}M  {1}  median kernel {2,9:N4} ms  (count {3})' -f $n, $j.check, (Get-Median ([double[]]$j.kernel_ms)), $j.count)
+            Write-Output ('    {0,4}M  {1}  median kernel {2,9:N4} ms  span {3,9:N4} ms  (count {4})' -f $n, $j.check,
+                (Get-Median ([double[]]$j.kernel_ms)), (Get-Median ([double[]]$j.span_ms)), $j.count)
             if ($j.check -ne 'PASS') { $failed++ }
         } else {
             Write-Output ('    {0,4}M  no result (exit code {1}), see {2}' -f $n, $code, $log)
@@ -87,15 +93,16 @@ $hipRes = Read-MicroResults $written
 $chromeLogs = @(Get-ChildItem $logs -Filter "rx9070_chrome_micro_r*_$date.log" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
 $chromeRes = if ($chromeLogs.Count) { Read-MicroResults $chromeLogs } else { $null }
 Write-Output ''
-Write-Output 'median GPU kernel time over all launches (DPI + Lookback)'
+Write-Output 'median GPU kernel time over all launches (HIP: DPI + Lookback, and the span from the first to the last event)'
 foreach ($n in $sizeList) {
     $ds = "${n}e6"
     if (-not $hipRes.runs.ContainsKey($ds)) { continue }
     $h = Get-Median ([double[]]$hipRes.runs[$ds])
-    $text = '    {0,4}M  HIP {1,9:N4} ms  checks {2}' -f $n, $h, (($hipRes.checks[$ds] | Sort-Object -Unique) -join ',')
+    $s = Get-Median ([double[]]$hipRes.spans[$ds])
+    $text = '    {0,4}M  HIP {1,9:N4} ms  span {2,9:N4} ms  checks {3}' -f $n, $h, $s, (($hipRes.checks[$ds] | Sort-Object -Unique) -join ',')
     if ($chromeRes -and $chromeRes.runs.ContainsKey($ds)) {
         $c = Get-Median ([double[]]$chromeRes.runs[$ds])
-        $text += ('   Chrome {0,9:N4} ms   Chrome/HIP {1:N2}' -f $c, ($c / $h))
+        $text += ('   Chrome {0,9:N4} ms   Chrome/HIP {1:N2}  Chrome/span {2:N2}' -f $c, ($c / $h), ($c / $s))
     }
     Write-Output $text
 }
